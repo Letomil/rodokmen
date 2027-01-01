@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const RK = (globalThis.RK = globalThis.RK || {});
-  const { h, clear, modal, field, textInput, dateField, placeInput, personPicker, toast } = RK.UI;
+  const { h, clear, modal, field, textInput, dateField, placeInput, personPicker, toast, relIcon, statusPicker } = RK.UI;
   const M = RK.Model;
   const D = RK.Dates;
 
@@ -168,6 +168,45 @@
     return dlg;
   }
 
+  // ---------- Dátumy vzťahu ----------
+  /** Polia s dátumami; ukazujú sa len tie, ktoré majú pri zvolenom stave zmysel. f: upravovaný vzťah alebo null. */
+  function relationDates(f, picker) {
+    const E = M.FAMILY_EVENT_TYPES;
+    const val = (path) => (f ? M.getPath(f, path) : '');
+    const sepNode = (fam) => T().familyEvents(fam, E.SEPARATION)[0];
+    const marr = dateField('Dátum sobáša', val('MARR.DATE'));
+    const marrPlace = placeInput(val('MARR.PLAC'));
+    const enga = dateField('Dátum zásnub', val('ENGA.DATE'));
+    const sep = dateField('Dátum rozchodu', f && sepNode(f) ? M.getPath(sepNode(f), 'DATE') : '');
+    const div = dateField('Dátum rozvodu', val('DIV.DATE'));
+    const place = field('Miesto sobáša', marrPlace);
+    const el = h('div', { class: 'form-grid rel-dates' }, enga.el, marr.el, place, sep.el, div.el);
+    const uses = (s) => ({
+      marr: M.WITH_WEDDING.has(s),
+      enga: s === 'engaged' || !!(f && M.kid(f, 'ENGA') && (M.WITH_WEDDING.has(s) || s === 'split')),
+      sep: s === 'split' || s === 'separated',
+      div: s === 'divorced',
+    });
+    const sync = () => {
+      const u = uses(picker.get());
+      for (const [x, on] of [[marr.el, u.marr], [place, u.marr], [enga.el, u.enga], [sep.el, u.sep], [div.el, u.div]]) x.classList.toggle('hidden', !on);
+      el.classList.toggle('hidden', !Object.values(u).some(Boolean));
+    };
+    picker.onChange(sync);
+    sync();
+    return {
+      el,
+      /** Zapíše viditeľné polia; stav musí byť už nastavený. */
+      apply(fam) {
+        const u = uses(picker.get());
+        if (u.marr) setEvent(fam, 'MARR', { DATE: marr.get(), PLAC: marrPlace.value }, !!M.kid(fam, 'MARR'));
+        if (u.enga) setEvent(fam, 'ENGA', { DATE: enga.get() }, !!M.kid(fam, 'ENGA'));
+        if (u.div) setEvent(fam, 'DIV', { DATE: div.get() }, !!M.kid(fam, 'DIV'));
+        if (u.sep) M.setPath(sepNode(fam), 'DATE', sep.get());
+      },
+    };
+  }
+
   // ---------- Pridanie príbuzného ----------
   const KIND = {
     father: { title: 'Pridať otca', sex: 'M' },
@@ -193,21 +232,53 @@
     const pn = tree.names(p);
     const pSur = pn.surname;
     const fams = tree.fams(p);
-    let famSel = null, pediSel = null, statusSel = null;
-    const marrDate = dateField('Dátum sobáša', '');
+    let pediSel = null, status = null, dates = null;
+    const top = h('div'); // druhý rodič alebo stav vzťahu – hneď hore
 
-    // Rodina pre dieťa
+    // Rodina pre dieťa: z konkrétneho vzťahu je daná, inak sa vyberá
+    let famId = () => (opts.family ? opts.family.xref : '');
     if (kind === 'child') {
-      const optsList = fams.map((f) => {
-        const q = tree.partnerIn(f, p);
-        return [f.xref, q ? `s osobou ${tree.displayName(q)}` : 'druhý rodič neznámy'];
-      });
-      optsList.push(['', 'iný / neznámy druhý rodič']);
-      famSel = select(optsList, opts.family ? opts.family.xref : optsList[0][0]);
+      const likely = tree.likelyFamily(p);
+      const parentChoice = (f) => {
+        const q = f && tree.partnerIn(f, p);
+        const st = q && tree.familyStatus(f);
+        return h('label', { class: 'parent-opt' },
+          opts.family ? null : h('input', { type: 'radio', name: 'nfam', value: f ? f.xref : '', checked: f === likely }),
+          q ? RK.UI.avatar(q, 36) : h('div', { class: 'avatar', style: { width: '36px', height: '36px' } }, '?'),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div', { class: 'nm' }, q ? tree.displayName(q) : f ? 'Druhý rodič neznámy' : 'Iný alebo neznámy rodič'),
+            h('div', { class: 'meta' }, q ? tree.partnerTerm(f, q) : f ? 'k deťom, pri ktorých druhý rodič nie je zapísaný' : 'dieťa sa zapíše len k tejto osobe')),
+          q ? relIcon(st, 26) : null);
+      };
+      const wrap = h('div', { class: 'parent-pick' }, opts.family ? parentChoice(opts.family) : [...fams, null].map(parentChoice));
+      top.append(h('div', { class: 'legend' }, 'Druhý rodič'), wrap);
+      if (!opts.family) famId = () => wrap.querySelector('input:checked').value;
+      wrap.addEventListener('change', () => applySuggest());
       pediSel = select(Object.entries(M.PEDI), '');
     }
+
+    // Nový partner: stav, dátumy a ponuka ukončiť doterajší vzťah
+    const ending = [];
+    const canEnd = () => ending.length > 0 && !M.FORMER.has(status.get()) && status.get() !== 'widowed';
+    if (kind === 'partner') {
+      status = statusPicker('partners');
+      dates = relationDates(null, status);
+      const endBox = h('div', { class: 'end-rel' });
+      for (const f of fams.filter((x) => tree.isOngoing(x))) {
+        const to = tree.familyStatus(f) === 'married' ? 'divorced' : 'split';
+        const box = h('input', { type: 'checkbox' });
+        ending.push({ id: f.xref, to, box });
+        endBox.appendChild(h('label', null, box, relIcon(to, 26),
+          h('span', null, `Doterajší vzťah s osobou ${tree.displayName(tree.partnerIn(f, p))} (${M.STATUS[tree.familyStatus(f)]}) označiť ako „${M.STATUS[to]}“`)));
+      }
+      const syncEnd = () => endBox.classList.toggle('hidden', !canEnd());
+      status.onChange(() => { syncEnd(); applySuggest(); });
+      syncEnd();
+      top.append(h('div', { class: 'legend' }, 'Vzťah'), status.el, dates.el, endBox);
+    }
+
     const childSurname = () => {
-      const f = famSel && famSel.value ? tree.get(famSel.value) : null;
+      const f = famId() ? tree.get(famId()) : null;
       const dad = f ? tree.husband(f) : tree.sex(p) === 'M' ? p : null;
       return dad ? tree.names(dad).surname : pn.married || pSur;
     };
@@ -225,7 +296,7 @@
         case 'sister': return { surname: RK.UI.feminine(pSur) };
         case 'child': return { surname: sex === 'F' ? RK.UI.feminine(childSurname()) : RK.UI.masculine(childSurname()) };
         case 'partner':
-          if (sex === 'F' && tree.sex(p) === 'M') return { surname: '', married: RK.UI.feminine(pSur) };
+          if (sex === 'F' && tree.sex(p) === 'M' && M.WITH_WEDDING.has(status.get())) return { surname: '', married: RK.UI.feminine(pSur) };
           return { surname: '' };
         default: return {};
       }
@@ -249,7 +320,6 @@
     };
     applySuggest();
     sexR.onChange(() => { sex = sexR.get(); applySuggest(); });
-    if (famSel) famSel.addEventListener('change', applySuggest);
     const deathWrap = h('div', { class: 'hidden' }, death.el);
     dead.addEventListener('change', () => deathWrap.classList.toggle('hidden', !dead.checked));
 
@@ -279,15 +349,11 @@
     seg.append(segBtn('new', 'Nová osoba'), segBtn('existing', 'Osoba už je v strome'));
 
     const extra = h('div', { class: 'form-grid', style: { marginTop: '14px' } });
-    if (famSel) extra.append(field('Druhý rodič', famSel), field('Vzťah k rodičom', pediSel));
-    if (kind === 'partner') {
-      statusSel = select(Object.entries(M.STATUS), 'married');
-      extra.append(field('Vzťah', statusSel), marrDate.el);
-    }
+    if (pediSel) extra.append(field('Vzťah k rodičom', pediSel));
 
     modal({
       title: `${K.title} – ${tree.displayName(p)}`,
-      body: h('div', null, seg, newForm, existForm, extra),
+      body: h('div', null, top, seg, newForm, existForm, extra),
       buttons: [
         { label: 'Zrušiť' },
         {
@@ -308,13 +374,17 @@
                 case 'father': added = tree.addParent(p, 'M', existing, names); break;
                 case 'mother': added = tree.addParent(p, 'F', existing, names); break;
                 case 'partner': {
-                  const r = tree.addPartner(p, existing, names, statusSel.value);
+                  if (canEnd()) for (const e of ending) if (e.box.checked) {
+                    tree.setFamilyStatus(tree.get(e.id), e.to);
+                    tree.touch(tree.get(e.id));
+                  }
+                  const r = tree.addPartner(p, existing, names, status.get());
                   added = r.partner;
-                  if (marrDate.get()) setEvent(r.family, 'MARR', { DATE: marrDate.get() }, true);
+                  dates.apply(r.family);
                   break;
                 }
                 case 'child':
-                  added = tree.addChildTo(p, famSel.value ? tree.get(famSel.value) : null, existing, names, pediSel.value);
+                  added = tree.addChildTo(p, famId() ? tree.get(famId()) : null, existing, names, pediSel.value);
                   break;
                 case 'brother': case 'sister': added = tree.addSibling(p, existing, names); break;
               }
@@ -336,23 +406,10 @@
     const tree = T();
     RK.UI.refreshPlaces();
     const hus = tree.husband(f), wif = tree.wife(f);
+    const pair = [hus, wif].filter(Boolean);
     const removed = new Set();
-    const statusSel = select(Object.entries(M.STATUS), tree.familyStatus(f));
-    const marr = dateField('Dátum sobáša', M.getPath(f, 'MARR.DATE'));
-    const marrPlace = placeInput(M.getPath(f, 'MARR.PLAC'));
-    const div = dateField('Dátum rozvodu', M.getPath(f, 'DIV.DATE'));
-    const enga = dateField('Dátum zásnub', M.getPath(f, 'ENGA.DATE'));
-    const marrBox = h('div', { class: 'form-grid' }, marr.el, field('Miesto sobáša', marrPlace));
-    const divBox = h('div', { class: 'form-grid' }, div.el);
-    const engaBox = h('div', { class: 'form-grid' }, enga.el);
-    const sync = () => {
-      const s = statusSel.value;
-      marrBox.classList.toggle('hidden', !['married', 'divorced', 'separated', 'widowed'].includes(s));
-      divBox.classList.toggle('hidden', s !== 'divorced');
-      engaBox.classList.toggle('hidden', s !== 'engaged' && !M.kid(f, 'ENGA'));
-    };
-    statusSel.addEventListener('change', sync);
-    sync();
+    const status = statusPicker(tree.familyStatus(f), true);
+    const dates = relationDates(f, status);
 
     const partnerRow = (p, label) => {
       if (!p) return h('div', { class: 'mini muted' }, `${label}: neznámy`);
@@ -371,48 +428,73 @@
       return { c, ped, row };
     });
 
-    const first = hus || wif;
-    modal({
-      title: 'Upraviť vzťah',
+    /** Uloží zmeny. Ak by sa stratil zapísaný dátum alebo miesto, najprv sa opýta. */
+    const save = async () => {
+      const lost = tree.statusLosses(f, status.get());
+      if (lost.length) {
+        const names = { MARR: 'sobáš', DIV: 'rozvod', ENGA: 'zásnuby', [M.FAMILY_EVENT_TYPES.SEPARATION]: 'rozchod', [M.FAMILY_EVENT_TYPES.WIDOWED]: 'ovdovenie' };
+        const list = lost.map((e) => [names[e.key] || 'udalosť', D.formatDate(M.getPath(e.node, 'DATE')), M.getPath(e.node, 'PLAC')].filter(Boolean).join(', '));
+        if (!(await RK.UI.confirmDialog(`K stavu „${M.STATUS[status.get()]}“ tieto zapísané údaje nepatria a vymažú sa: ${list.join('; ')}. Pokračovať?`, 'Zmeniť a vymazať', true))) return false;
+      }
+      return app().change('Úprava vzťahu', () => {
+        tree.setFamilyStatus(f, status.get());
+        dates.apply(f);
+        for (const k of kidRows) if (!removed.has(k.c)) tree.setPedigree(f, k.c, k.ped.value);
+        tree.touch(f);
+        for (const x of removed) {
+          if (!tree.get(f.xref)) break;
+          if (pair.includes(x)) tree.removeSpouse(f, x);
+          else tree.removeChild(f, x);
+        }
+      });
+    };
+
+    /** Prejde do ďalšieho okna; rozpracovanú zmenu vzťahu predtým uloží. */
+    let moving = false;
+    const goTo = async (p, kind) => {
+      if (moving) return;
+      moving = true;
+      try {
+        if (dlg.dirty()) {
+          if ((await save()) === false) return;
+          toast('Zmena vzťahu je uložená.');
+        }
+        dlg.close();
+        // po uložení sa strom mohol načítať nanovo, preto sa osoby hľadajú podľa čísla
+        const who = tree.get(p.xref), fam = tree.get(f.xref);
+        if (who) addRelative(who, kind, kind === 'child' && fam ? { family: fam } : {});
+      } finally {
+        moving = false;
+      }
+    };
+
+    const dlg = modal({
+      title: pair.length === 2 ? `Vzťah: ${tree.displayName(hus)} a ${tree.displayName(wif)}` : 'Upraviť vzťah',
       wide: true,
       dirty: (changed) => changed || removed.size > 0,
       body: h('div', null,
-        h('div', { class: 'form-grid' },
-          h('div', { class: 'full' }, partnerRow(hus, 'partner 1'), partnerRow(wif, 'partner 2')),
-          field('Stav vzťahu', statusSel)),
-        h('div', { class: 'fieldset' }, h('div', { class: 'legend' }, 'Udalosti'), marrBox, divBox, engaBox),
+        status.el,
+        dates.el,
+        h('div', { class: 'rel-actions' },
+          pair.length ? h('button', { onclick: () => goTo(pair[0], 'child') }, pair.length === 2 ? '+ Pridať dieťa tejto dvojici' : '+ Pridať dieťa') : null,
+          pair.map((p) => h('button', { onclick: () => goTo(p, 'partner') }, `+ Nový partner pre: ${tree.displayName(p)}`))),
+        h('div', { class: 'fieldset' }, h('div', { class: 'legend' }, 'Partneri'), partnerRow(hus, 'partner 1'), partnerRow(wif, 'partner 2')),
         h('div', { class: 'fieldset' }, h('div', { class: 'legend' }, 'Deti'),
-          kidRows.length ? kidRows.map((k) => k.row) : h('div', { class: 'muted small' }, 'Bez detí.'),
-          first ? h('button', { class: 'link', onclick: () => { closeAll(); addRelative(first, 'child', { family: f }); } }, '+ pridať dieťa') : null)),
+          kidRows.length ? kidRows.map((k) => k.row) : h('div', { class: 'muted small' }, 'Bez detí.'))),
       buttons: [
         {
           label: 'Zrušiť celý vzťah', danger: true, left: true,
           onClick: async () => {
-            if (!(await RK.UI.confirmDialog('Zrušiť tento vzťah? Osoby ostanú v strome, len sa medzi nimi zruší väzba (aj väzba na deti).', 'Zrušiť vzťah', true))) return false;
+            if (!(await RK.UI.confirmDialog('Zrušiť tento vzťah? Osoby ostanú v strome, len sa medzi nimi zruší väzba (aj väzba na deti). Ak sa dvojica rozišla, stačí zmeniť stav.', 'Zrušiť vzťah', true))) return false;
             return app().change('Zrušenie vzťahu', () => {
               for (const c of tree.childrenOfFamily(f)) tree.removeChild(f, c);
-              if (tree.get(f.xref)) for (const p of [hus, wif]) if (p && tree.get(f.xref)) tree.removeSpouse(f, p);
+              if (tree.get(f.xref)) for (const p of pair) if (tree.get(f.xref)) tree.removeSpouse(f, p);
               if (tree.get(f.xref)) tree.removeRecord(f);
             });
           },
         },
-        { label: 'Zrušiť' },
-        {
-          label: 'Uložiť', primary: true,
-          onClick: () => app().change('Úprava vzťahu', () => {
-            tree.setFamilyStatus(f, statusSel.value);
-            if (M.kid(f, 'MARR')) setEvent(f, 'MARR', { DATE: marr.get(), PLAC: marrPlace.value }, true);
-            if (M.kid(f, 'DIV')) setEvent(f, 'DIV', { DATE: div.get() }, true);
-            if (M.kid(f, 'ENGA')) setEvent(f, 'ENGA', { DATE: enga.get() }, true);
-            for (const k of kidRows) if (!removed.has(k.c)) tree.setPedigree(f, k.c, k.ped.value);
-            tree.touch(f);
-            for (const x of removed) {
-              if (!tree.get(f.xref)) break;
-              if (x === hus || x === wif) tree.removeSpouse(f, x);
-              else tree.removeChild(f, x);
-            }
-          }),
-        },
+        { label: 'Zavrieť' },
+        { label: 'Uložiť', primary: true, onClick: save },
       ],
     });
   }

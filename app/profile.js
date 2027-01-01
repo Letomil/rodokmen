@@ -26,6 +26,16 @@
       h('div', null, h('div', { class: 'nm' }, tree.displayName(p)), h('div', { class: 'meta' }, [meta, tree.lifeSpan(p)].filter(Boolean).join(' · '))));
   }
 
+  /** Tlačidlo na úpravu vzťahu, pri známej dvojici s ikonkou jeho stavu. */
+  function relButton(f) {
+    const tree = RK.App.tree;
+    const status = tree.familyStatus(f);
+    const pair = tree.husband(f) && tree.wife(f);
+    const text = (pair ? M.STATUS[status] + ' – ' : '') + 'upraviť vzťah';
+    return h('button', { class: 'rel-edit', title: text, 'aria-label': text, onclick: () => RK.Editors.editFamily(f) },
+      pair ? RK.UI.relIcon(status, 26) : null, 'upraviť');
+  }
+
   function render() {
     const el = document.getElementById('profile');
     const tree = RK.App.tree;
@@ -113,7 +123,7 @@
         const ped = tree.pedigree(p, f);
         const block = h('div', { class: 'fam-block' },
           h('div', { class: 'fam-head' }, h('span', null, 'Rodičia' + (ped ? ` (${M.PEDI[ped] || ped})` : '')),
-            h('button', { class: 'link', onclick: () => RK.Editors.editFamily(f) }, 'upraviť')));
+            relButton(f)));
         for (const par of [tree.husband(f), tree.wife(f)]) if (par) block.appendChild(mini(par, tree.sex(par) === 'F' ? 'matka' : 'otec'));
         fam.appendChild(block);
       }
@@ -132,13 +142,17 @@
     for (const { family, partner } of tree.spouses(p)) {
       const marr = M.kid(family, 'MARR');
       const div = M.kid(family, 'DIV');
+      const enga = M.kid(family, 'ENGA');
+      const sep = tree.familyEvents(family, M.FAMILY_EVENT_TYPES.SEPARATION)[0];
       const info = [
         partner ? tree.partnerTerm(family, partner) : RK.Model.STATUS[tree.familyStatus(family)],
+        enga && !marr && eventText(tree, enga) ? 'zásnuby ' + eventText(tree, enga) : '',
         marr && eventText(tree, marr) ? 'sobáš ' + eventText(tree, marr) : '',
+        sep && eventText(tree, sep) ? 'rozchod ' + eventText(tree, sep) : '',
         div && eventText(tree, div) ? 'rozvod ' + eventText(tree, div) : '',
       ].filter(Boolean).join(' · ');
       const block = h('div', { class: 'fam-block' },
-        h('div', { class: 'fam-head' }, h('span', null, info), h('button', { class: 'link', onclick: () => RK.Editors.editFamily(family) }, 'upraviť')));
+        h('div', { class: 'fam-head' }, h('span', null, info), relButton(family)));
       if (partner) block.appendChild(mini(partner, ''));
       else block.appendChild(h('div', { class: 'muted small', style: { padding: '4px 6px' } }, 'partner neznámy'));
       const ch = tree.childrenOfFamily(family);

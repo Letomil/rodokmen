@@ -93,7 +93,7 @@
     }
     if (!o.buttons || !o.buttons.length) foot.remove();
     root.appendChild(back);
-    const api = { close, el: box };
+    const api = { close, el: box, dirty: () => dirty() };
     stack.push(api);
     let busy = 0; // beží akcia tlačidla (napr. ukladanie), zmena je už odovzdaná
     const body = box.querySelector('.modal-body');
@@ -109,7 +109,7 @@
     });
     layer.open();
     setTimeout(() => {
-      const f = box.querySelector('[autofocus], .modal-body input, .modal-body select');
+      const f = box.querySelector('[autofocus]') || box.querySelector('.modal-body input, .modal-body select');
       if (f) f.focus();
     }, 30);
     return api;
@@ -325,6 +325,45 @@
     return textInput(value, { list: 'places', placeholder: 'obec, mesto, krajina' });
   }
 
+  // ---------- Ikonky vzťahov ----------
+  // Líšia sa tvarom aj farbou; kreslia sa do štvorca 24 × 24.
+  const HEART = 'M12 19 5.6 12.6a3.9 3.9 0 0 1 5.5-5.5l.9.9.9-.9a3.9 3.9 0 0 1 5.5 5.5z';
+  const REL_ICONS = {
+    friends: ['#c2578a', `<path d="${HEART}"/>`],
+    partners: ['#c43d5c', `<path d="${HEART}" fill="currentColor"/>`],
+    engaged: ['#2f74b5', '<circle cx="12" cy="15" r="4.6"/><path d="M12 10.4 9 7l1.4-2.2h3.2L15 7z" fill="currentColor"/>'],
+    married: ['#a87400', '<circle cx="9" cy="12" r="4.4"/><circle cx="15" cy="12" r="4.4"/>'],
+    split: ['#6f6a62', `<path d="${HEART}"/><path d="m12 8-1.8 3 3.4 2.2L12 16v3"/>`],
+    separated: ['#a8551c', '<circle cx="7" cy="12" r="3.2"/><circle cx="17" cy="12" r="3.2"/><path d="M12 6.5v11" stroke-dasharray="2.4 2"/>'],
+    divorced: ['#b5432f', '<circle cx="9" cy="12" r="4.4"/><circle cx="15" cy="12" r="4.4"/><path d="M6.5 18.5l11-13"/>'],
+    widowed: ['#3d3a36', '<path d="M12 5v14M8 9.5h8" stroke-width="2.4"/>'],
+    unknown: ['#7a756d', '<path d="M9 9.3a3 3 0 1 1 4.4 2.6c-1 .5-1.4 1-1.4 2.1"/><path d="M12 17.4v.2" stroke-width="2.4"/>'],
+  };
+
+  /** Ikonka stavu vzťahu v krúžku. Je len ozdobná, popis má prvok, v ktorom je. */
+  function relIcon(status, size) {
+    const [color, shape] = REL_ICONS[status] || REL_ICONS.unknown;
+    const el = h('span', { class: 'rel-icon', 'aria-hidden': 'true' });
+    el.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="color:${color}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="11.2" fill="#fff" stroke-width="1.2"/>${shape}</svg>`;
+    return el;
+  }
+
+  const REL_HINTS = {
+    friends: 'frajer a frajerka', partners: 'pár bez sobáša', engaged: 'pred svadbou', married: 'po sobáši', split: 'neboli manželia',
+    separated: 'manželia, nežijú spolu', divorced: 'po rozvode', widowed: 'partner zomrel', unknown: 'nevieme',
+  };
+
+  /** Výber stavu vzťahu ikonkami. Vráti {el, get(), onChange(fn)}. */
+  function statusPicker(value, autofocus) {
+    const el = h('div', { class: 'rel-pick', role: 'radiogroup', 'aria-label': 'Stav vzťahu' });
+    for (const [v, label] of Object.entries(RK.Model.STATUS)) {
+      el.appendChild(h('label', null,
+        h('input', { type: 'radio', name: 'rel-status', value: v, checked: v === value, autofocus: autofocus && v === value }),
+        relIcon(v, 34), h('span', { class: 'nm' }, label), h('span', { class: 'meta' }, REL_HINTS[v])));
+    }
+    return { el, get: () => el.querySelector('input:checked').value, onChange: (fn) => el.addEventListener('change', fn) };
+  }
+
   /** Ženská podoba priezviska (Albert → Albertová, Moravanský → Moravanská). */
   function feminine(s) {
     s = (s || '').trim();
@@ -342,5 +381,5 @@
     return s;
   }
 
-  RK.UI = { h, clear, toast, modal, closeAll, confirmDialog, avatar, cropUrl, loadImage, clearImageCaches, searchPeople, personRow, attachSearch, personPicker, field, textInput, dateField, placeInput, refreshPlaces, feminine, masculine };
+  RK.UI = { h, clear, toast, modal, closeAll, confirmDialog, avatar, cropUrl, loadImage, clearImageCaches, searchPeople, personRow, attachSearch, personPicker, field, textInput, dateField, placeInput, refreshPlaces, relIcon, statusPicker, feminine, masculine };
 })();

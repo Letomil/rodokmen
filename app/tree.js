@@ -6,7 +6,10 @@
 
   const W = 168, H = 66;      // rozmer kartičky (zhodný s CSS)
   const GAP = 22;             // medzera medzi vetvami
-  const CGAP = 16;            // medzera medzi partnermi
+  const CGAP = 48;            // medzera medzi partnermi – zmestí sa do nej ikonka vzťahu
+  const ICON = 30;            // viditeľná ikonka vzťahu
+  const TAP = 58;             // plocha na ťuknutie (v mobile pri priblížení 0,7 asi 40 px)
+  const LANES = 24;           // miesto nad kartami, kade vedú čiary k tretiemu a ďalšiemu partnerovi
   const V = 58;               // zvislá medzera medzi generáciami
   const PAD = 400;            // okraj sveta okolo stromu
 
@@ -17,6 +20,7 @@
   function computeLayout(tree, focus, up, down) {
     const cards = [];
     const lines = [];
+    const icons = [];
     const cx = (c) => c.x + W / 2;
 
     const addCard = (p, x, y, extra) => {
@@ -25,7 +29,7 @@
       return c;
     };
 
-    const isEx = (f) => f && ['divorced', 'separated'].includes(tree.familyStatus(f));
+    const isEx = (f) => f && RK.Model.FORMER.has(tree.familyStatus(f));
 
     /** Spojnica rodičia → deti. from: {x, y} bod, z ktorého vedie čiara dole. */
     const connect = (fromX, fromY, kidCenters, kidY, barOffset, dashed) => {
@@ -71,16 +75,28 @@
         return c;
       });
       const me = placed.find((c) => c.p === b.p);
-      for (const c of placed) {
-        if (c === me) continue;
-        const [a, z] = c.x < me.x ? [c, me] : [me, c];
-        lines.push({ d: `M${a.x + W},${y + H / 2}H${z.x}`, marr: true, dashed: isEx(c.fam) });
-      }
+      const mid = y + H / 2;
+      const iMe = placed.indexOf(me);
+      const far = placed.length - iMe - 2; // partneri, ktorí nie sú hneď vedľa osoby
+      placed.forEach((c, i) => {
+        if (c === me) return;
+        c.linkX = i < iMe ? c.x + W + CGAP / 2 : c.x - CGAP / 2; // stred medzery pri partnerovi
+        if (i <= iMe + 1) {
+          const left = placed[Math.min(i, iMe)];
+          lines.push({ d: `M${left.x + W},${mid}h${CGAP}`, marr: true, dashed: isEx(c.fam) });
+        } else {
+          // ponad karty predošlých partnerov, aby bolo jasné, ku komu čiara patrí
+          const n = i - iMe - 2;
+          const lane = y - 13 - n * Math.min(5, 10 / far);
+          lines.push({ d: `M${me.x + W - 14 - n * 7},${y}V${lane}H${c.linkX}V${mid}H${c.x}`, marr: true, dashed: isEx(c.fam) });
+        }
+        icons.push({ fam: c.fam, x: c.linkX, y: mid });
+      });
       let x = x0 + (b.w - b.kidsW) / 2;
       const kidY = y + H + V;
       b.groups.forEach((g, gi) => {
         const pc = placed.find((c) => c.fam === g.fam);
-        const fromX = pc ? (cx(me) + cx(pc)) / 2 : cx(me);
+        const fromX = pc ? pc.linkX : cx(me);
         const centers = [];
         for (const k of g.kids) {
           centers.push(placeDesc(k, x, kidY));
@@ -98,7 +114,7 @@
       const pf = tree.parentFamily(p);
       if (!pf) return W;
       const f = tree.husband(pf), m = tree.wife(pf);
-      if (f && m) return Math.max(W, pedW(f, g - 1) + GAP + pedW(m, g - 1));
+      if (f && m) return Math.max(W, pedW(f, g - 1) + CGAP + pedW(m, g - 1));
       return Math.max(W, pedW(f || m, g - 1));
     }
 
@@ -111,8 +127,8 @@
       const wm = m ? pedW(m, gens - 1) : W;
       let fx = null, mx = null;
       if (showF && showM) {
-        fx = centerX - GAP / 2 - wf / 2;
-        mx = centerX + GAP / 2 + wm / 2;
+        fx = centerX - CGAP / 2 - wf / 2;
+        mx = centerX + CGAP / 2 + wm / 2;
       } else if (showF) fx = centerX;
       else if (showM) mx = centerX;
       const fc = showF ? addCard(f, fx - W / 2, y, f ? {} : { ghost: 'father', of: ghostFor }) : null;
@@ -123,6 +139,7 @@
         lines.push({ d: `M${fc.x + W},${y + H / 2}H${mc.x}`, marr: true, dashed: ghostLine || isEx(fam) });
         fromX = (cx(fc) + cx(mc)) / 2;
         fromY = y + H / 2;
+        if (!ghostLine) icons.push({ fam, x: fromX, y: fromY });
       } else {
         fromX = cx(fc || mc);
         fromY = y + H;
@@ -156,7 +173,7 @@
       placeDesc(buildDesc(focus, 0, down, true), 0, 0);
       if (pf) cards.find((c) => c.p === focus).more = 'up';
     }
-    return { cards, lines };
+    return { cards, lines, icons };
   }
 
   // ---------- Kreslenie ----------
@@ -188,6 +205,18 @@
     return el;
   }
 
+  function iconEl(i) {
+    const tree = RK.App.tree;
+    const status = tree.familyStatus(i.fam);
+    const text = `${tree.displayName(tree.husband(i.fam))} a ${tree.displayName(tree.wife(i.fam))}: ${RK.Model.STATUS[status]} – upraviť vzťah`;
+    return h('button', {
+      class: 'rel-btn', title: text, 'aria-label': text, 'data-fam': i.fam.xref,
+      tabindex: '-1', // prechod klávesom Tab by posúval plochu stromu; z klávesnice je úprava v profile
+      style: { left: i.x - TAP / 2 + 'px', top: i.y - TAP / 2 + 'px', width: TAP + 'px', height: TAP + 'px' },
+      onclick: () => RK.Editors.editFamily(i.fam),
+    }, RK.UI.relIcon(status, ICON));
+  }
+
   function apply() {
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
   }
@@ -206,7 +235,7 @@
     const down = +document.getElementById('gen-down').value;
     const L = computeLayout(tree, focus, up, down);
     const minX = Math.min(...L.cards.map((c) => c.x)) - PAD;
-    const minY = Math.min(...L.cards.map((c) => c.y)) - PAD;
+    const minY = Math.min(...L.cards.map((c) => c.y)) - LANES - PAD;
     const maxX = Math.max(...L.cards.map((c) => c.x + W)) + PAD;
     const maxY = Math.max(...L.cards.map((c) => c.y + H)) + PAD;
     world.style.width = maxX - minX + 'px';
@@ -230,6 +259,7 @@
       const el = cardEl(Object.assign({}, c, { x: c.x - minX, y: c.y - minY }), focus);
       world.appendChild(el);
     }
+    for (const i of L.icons) world.appendChild(iconEl({ fam: i.fam, x: i.x - minX, y: i.y - minY }));
     const fc = L.cards.find((c) => c.p === focus);
     lastLayout = { fx: fc.x - minX + W / 2, fy: fc.y - minY + H / 2 };
     if (recenter !== false) center();

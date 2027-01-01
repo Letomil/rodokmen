@@ -354,6 +354,7 @@
       body: h('div', null,
         h('p', null, h('b', null, 'Strom: '), 'kliknutím na osobu ju presunieš do stredu, ďalším kliknutím na ňu otvoríš profil (v mobile). Plochu ťaháš prstom alebo myšou, približuješ kolieskom alebo dvoma prstami.'),
         h('p', null, h('b', null, 'Pridávanie: '), 'v profile „+ Pridať“ – otec, matka, partner, dieťa, súrodenci. Pri každom môžeš vybrať aj osobu, ktorá už v strome je.'),
+        h('p', null, h('b', null, 'Vzťahy: '), 'ikonka medzi partnermi ukazuje, či sú priatelia, manželia, rozišli sa a podobne. Ťuknutím na ňu vzťah upravíš, pridáš dieťa alebo nového partnera.'),
         h('p', null, h('b', null, 'Dátumy: '), 'píš ako zvykneš – 8.6.1964, jún 1964, 1964, okolo 1938, pred 1900, medzi 1900 a 1910.'),
         h('p', null, h('b', null, 'Fotky z mobilu: '), 'v profile ⋯ → Pridať fotky – mobil ponúkne fotoaparát alebo galériu. Veľké fotky sa pred nahratím zmenšia.'),
         h('p', null, h('b', null, 'Ukladanie: '), 'každá zmena sa uloží hneď do data/rodokmen.ged. Raz za hodinu práce sa robí záloha do data/zalohy. „Späť“ vráti poslednú zmenu.'),

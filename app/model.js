@@ -92,9 +92,11 @@
   const VALUE_FACTS = new Set(['OCCU', 'EDUC', 'NATI', 'RELI', 'DSCR', 'TITL', 'NCHI', 'NMR', 'PROP', 'FACT', 'EVEN']);
   const FAMILY_EVENT_TYPES = { SEPARATION: 'Separation', WIDOWED: 'Death of Spouse', FRIENDS: 'MYHERITAGE:REL_FRIENDS', PARTNERS: 'MYHERITAGE:REL_PARTNERS' };
   const STATUS = {
-    married: 'manželia', divorced: 'rozvedení', separated: 'odlúčení', widowed: 'ovdovení', engaged: 'zasnúbení',
-    partners: 'partneri', friends: 'priatelia', unknown: 'neznámy vzťah',
+    friends: 'priatelia', partners: 'partneri', engaged: 'zasnúbení', married: 'manželia',
+    split: 'rozišli sa', separated: 'odlúčení', divorced: 'rozvedení', widowed: 'ovdovení', unknown: 'neznámy vzťah',
   };
+  const WITH_WEDDING = new Set(['married', 'separated', 'divorced', 'widowed']); // stavy, ku ktorým patrí sobáš
+  const FORMER = new Set(['split', 'separated', 'divorced']);
   const PEDI = { '': 'vlastné', adopted: 'adoptované', foster: 'v pestúnskej starostlivosti', step: 'nevlastné' };
 
   // ---------- Strom ----------
@@ -370,7 +372,11 @@
       const ev = (t) => this.familyEvents(f, t).length > 0;
       if (has('DIV')) return 'divorced';
       if (ev(FAMILY_EVENT_TYPES.WIDOWED)) return 'widowed';
-      if (ev(FAMILY_EVENT_TYPES.SEPARATION)) return 'separated';
+      if (ev(FAMILY_EVENT_TYPES.SEPARATION)) {
+        // rozchod bez sobáša; ak o dvojici nevieme nič iné, ostáva „odlúčení“
+        const unmarried = !has('MARR') && (has('ENGA') || ev(FAMILY_EVENT_TYPES.PARTNERS) || ev(FAMILY_EVENT_TYPES.FRIENDS));
+        return unmarried ? 'split' : 'separated';
+      }
       if (has('MARR')) return 'married';
       if (has('ENGA')) return 'engaged';
       if (ev(FAMILY_EVENT_TYPES.PARTNERS)) return 'partners';
@@ -378,27 +384,66 @@
       return 'unknown';
     }
 
+    /** Udalosti, ktoré k stavu patria: need sa pri zmene stavu doplnia, keep smú ostať, ostatné sa odstránia. */
+    statusEvents(f, status) {
+      const E = FAMILY_EVENT_TYPES;
+      const need = {
+        married: ['MARR'], divorced: ['MARR', 'DIV'], separated: ['MARR', E.SEPARATION], widowed: ['MARR', E.WIDOWED],
+        engaged: ['ENGA'], partners: [E.PARTNERS], friends: [E.FRIENDS], split: [E.SEPARATION], unknown: [],
+      }[status];
+      if (status === 'split') {
+        // zachová sa, čím dvojica bola predtým (priatelia, partneri, zasnúbení)
+        const was = [E.FRIENDS, E.PARTNERS].find((t) => this.familyEvents(f, t).length);
+        if (was) need.push(was);
+        else if (!kid(f, 'ENGA')) need.push(E.PARTNERS);
+      }
+      const keep = WITH_WEDDING.has(status) || status === 'split' ? need.concat('ENGA') : need;
+      return { need, keep };
+    }
+
+    /** Udalosti s údajmi (dátum, miesto…), ktoré by zmena stavu odstránila. */
+    statusLosses(f, status) {
+      if (status === this.familyStatus(f)) return [];
+      const { keep } = this.statusEvents(f, status);
+      return this.relationEvents(f).filter((e) => !keep.includes(e.key) && e.node.children.some((c) => c.tag !== 'TYPE' && !META.has(c.tag)));
+    }
+
+    /** Udalosti, z ktorých sa určuje stav vzťahu. key = značka, pri EVEN jej typ. */
+    relationEvents(f) {
+      const types = Object.values(FAMILY_EVENT_TYPES);
+      return f.children
+        .map((n) => ({ node: n, key: n.tag === 'EVEN' ? getPath(n, 'TYPE') : n.tag }))
+        .filter((e) => (e.node.tag === 'EVEN' ? types.includes(e.key) : ['MARR', 'DIV', 'ENGA'].includes(e.key)));
+    }
+
     setFamilyStatus(f, status) {
       if (status === this.familyStatus(f)) return;
-      const ensure = (tag) => kid(f, tag) || insertChild(f, node(tag, 'Y', [node('_UID', uuid())]));
-      const ensureEv = (type) => this.familyEvents(f, type)[0] || insertChild(f, node('EVEN', '', [node('_UID', uuid()), node('TYPE', type)]));
-      const drop = (tag) => kids(f, tag).forEach((c) => remove(f, c));
-      const dropEv = (type) => this.familyEvents(f, type).forEach((c) => remove(f, c));
-      const marriedLike = ['married', 'divorced', 'separated', 'widowed'].includes(status);
-      if (marriedLike) ensure('MARR');
-      else drop('MARR');
-      if (status === 'divorced') ensure('DIV');
-      else drop('DIV');
-      if (status === 'separated') ensureEv(FAMILY_EVENT_TYPES.SEPARATION);
-      else dropEv(FAMILY_EVENT_TYPES.SEPARATION);
-      if (status === 'widowed') ensureEv(FAMILY_EVENT_TYPES.WIDOWED);
-      else dropEv(FAMILY_EVENT_TYPES.WIDOWED);
-      if (status === 'engaged') ensure('ENGA');
-      if (status === 'partners') ensureEv(FAMILY_EVENT_TYPES.PARTNERS);
-      else dropEv(FAMILY_EVENT_TYPES.PARTNERS);
-      if (status === 'friends') ensureEv(FAMILY_EVENT_TYPES.FRIENDS);
-      else dropEv(FAMILY_EVENT_TYPES.FRIENDS);
-      if (status === 'unknown') drop('ENGA');
+      const { need, keep } = this.statusEvents(f, status);
+      const events = this.relationEvents(f);
+      for (const e of events) if (!keep.includes(e.key)) remove(f, e.node);
+      for (const key of need) {
+        if (events.some((e) => e.key === key)) continue;
+        insertChild(f, ['MARR', 'DIV', 'ENGA'].includes(key)
+          ? node(key, 'Y', [node('_UID', uuid())])
+          : node('EVEN', '', [node('_UID', uuid()), node('TYPE', key)]));
+      }
+    }
+
+    /** Trvá vzťah? (obaja partneri známi a žijúci, bez rozchodu či rozvodu) */
+    isOngoing(f) {
+      const both = [this.husband(f), this.wife(f)];
+      return ['friends', 'partners', 'engaged', 'married'].includes(this.familyStatus(f)) && both.every((p) => p && !this.isDeceased(p));
+    }
+
+    /** Vzťah, do ktorého najskôr patrí nové dieťa: trvajúci pred ukončeným, potom novší (podľa dátumu, inak podľa poradia). */
+    likelyFamily(p) {
+      const rank = (f) => (!this.partnerIn(f, p) ? 0 : this.isOngoing(f) ? 4 : FORMER.has(this.familyStatus(f)) ? 1 : this.familyStatus(f) === 'unknown' ? 2 : 3);
+      const began = (f) => D.sortKey(getPath(f, 'MARR.DATE') || getPath(f, 'ENGA.DATE'));
+      return this.fams(p).reduce((best, f) => {
+        if (!best || rank(f) !== rank(best)) return !best || rank(f) > rank(best) ? f : best;
+        const a = began(best), b = began(f);
+        return a != null && b != null && b < a ? best : f;
+      }, null);
     }
 
     /** Označenie partnera podľa stavu vzťahu, napr. „manželka“, „bývalý manžel“. */
@@ -406,6 +451,7 @@
       const fem = this.sex(partner) === 'F';
       switch (this.familyStatus(f)) {
         case 'married': case 'widowed': case 'separated': return fem ? 'manželka' : 'manžel';
+        case 'split': return fem ? 'bývalá partnerka' : 'bývalý partner';
         case 'divorced': return fem ? 'bývalá manželka' : 'bývalý manžel';
         case 'engaged': return fem ? 'snúbenica' : 'snúbenec';
         case 'friends': return fem ? 'priateľka' : 'priateľ';
@@ -534,7 +580,7 @@
       const f = this.createFamily();
       this.setSpouse(f, p);
       this.setSpouse(f, partner);
-      this.setFamilyStatus(f, status || 'married');
+      this.setFamilyStatus(f, status || 'partners');
       return { partner, family: f };
     }
 
@@ -813,6 +859,6 @@
   }
 
   RK.Tree = Tree;
-  RK.Model = { node, kid, kids, getPath, setPath, insertChild, remove, isEmpty, uuid, isPtr, FACTS, VALUE_FACTS, STATUS, PEDI, FAMILY_EVENT_TYPES };
+  RK.Model = { node, kid, kids, getPath, setPath, insertChild, remove, isEmpty, uuid, isPtr, FACTS, VALUE_FACTS, STATUS, WITH_WEDDING, FORMER, PEDI, FAMILY_EVENT_TYPES };
   if (typeof module !== 'undefined') module.exports = RK;
 })();
