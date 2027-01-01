@@ -375,6 +375,7 @@
     modal({
       title: 'Upraviť vzťah',
       wide: true,
+      dirty: (changed) => changed || removed.size > 0,
       body: h('div', null,
         h('div', { class: 'form-grid' },
           h('div', { class: 'full' }, partnerRow(hus, 'partner 1'), partnerRow(wif, 'partner 2')),
@@ -499,6 +500,7 @@
   function photoDialog(m, tagPerson) {
     const tree = T();
     const titleIn = textInput(tree.mediaTitle(m));
+    let savedTitle = titleIn.value;
     const stage = h('div', { class: 'photo-stage' });
     const inner = h('div', { style: { position: 'relative', display: 'inline-block', lineHeight: 0 } });
     const img = h('img', { alt: '' });
@@ -533,7 +535,10 @@
       const people = tree.peopleInMedia(m);
       side.append(
         field('Názov / popis', titleIn),
-        h('button', { class: 'link', onclick: () => app().change('Názov fotky', () => tree.setMediaTitle(m, titleIn.value)).then(() => toast('Uložené')) }, 'uložiť názov'),
+        h('button', { class: 'link', onclick: () => {
+          const title = titleIn.value;
+          app().change('Názov fotky', () => tree.setMediaTitle(m, title)).then((ok) => { if (ok) savedTitle = title; toast('Uložené'); });
+        } }, 'uložiť názov'),
         h('h4', { style: { margin: '14px 0 6px' } }, `Na fotke (${people.length})`));
       const list = h('div', { class: 'tag-list' });
       for (const t of people) {
@@ -605,6 +610,7 @@
       title: tree.mediaTitle(m) || 'Fotka',
       wide: true,
       body: h('div', { class: 'photo-view' }, stage, side),
+      dirty: () => titleIn.value !== savedTitle, // ostatné zmeny sa ukladajú hneď
       onClose: () => app().renderAll(),
       buttons: [
         {

@@ -191,10 +191,18 @@
     const el = document.getElementById('profile');
     el.classList.add('open');
     el.scrollTop = 0;
+    layer.open();
   }
   function close() {
     document.getElementById('profile').classList.remove('open');
+    layer.drop();
   }
+  const layer = RK.Back.createLayer({ hide: close, level: 1 });
+  // Na širokej obrazovke (aj po otočení telefónu) je profil stály bočný panel, Späť sa ho netýka.
+  mq.addEventListener('change', () => {
+    if (isMobile() && document.getElementById('profile').classList.contains('open')) layer.open();
+    else layer.drop();
+  });
   document.getElementById('fab-profile').addEventListener('click', open);
 
   RK.Profile = { render, open, close, isMobile };

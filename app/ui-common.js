@@ -47,6 +47,15 @@
 
   // ---------- Dialógy ----------
   const stack = [];
+
+  /** Hodnoty polí okna – podľa nich sa spozná neuložená zmena. Prázdna nová poznámka zmena nie je. */
+  function formState(body) {
+    return JSON.stringify([...body.querySelectorAll('input, select, textarea, .chosen')]
+      .filter((f) => f.tagName !== 'TEXTAREA' || f.value)
+      .map((f) => (f.type === 'checkbox' || f.type === 'radio' ? f.checked : f.value == null ? f.textContent : f.value)));
+  }
+
+  /** o.dismissable === false: treba si vybrať z tlačidiel. o.dirty(zmenené polia): vlastné zistenie neuloženej zmeny. */
   function modal(o) {
     const root = document.getElementById('modal-root');
     const foot = h('div', { class: 'modal-foot' });
@@ -57,9 +66,11 @@
     const back = h('div', { class: 'modal-back' }, box);
     back.addEventListener('mousedown', (e) => { if (e.target === back && o.dismissable !== false) close(); });
     const close = () => {
-      back.remove();
       const i = stack.indexOf(api);
-      if (i >= 0) stack.splice(i, 1);
+      if (i < 0) return; // už je zavreté
+      stack.splice(i, 1);
+      back.remove();
+      layer.drop();
       if (o.onClose) o.onClose();
     };
     for (const b of o.buttons || []) {
@@ -67,12 +78,15 @@
         class: [b.primary && 'primary', b.danger && 'danger', b.left && 'left'].filter(Boolean).join(' '),
         onclick: async () => {
           if (!b.onClick) return close();
+          busy++;
           try {
             const r = await b.onClick();
             if (r !== false) close();
           } catch (e) {
             console.error(e);
             alert(e.message || String(e));
+          } finally {
+            busy--;
           }
         },
       }, b.label));
@@ -81,6 +95,19 @@
     root.appendChild(back);
     const api = { close, el: box };
     stack.push(api);
+    let busy = 0; // beží akcia tlačidla (napr. ukladanie), zmena je už odovzdaná
+    const body = box.querySelector('.modal-body');
+    const before = formState(body);
+    const dirty = () => !busy && (o.dirty ? o.dirty(formState(body) !== before) : formState(body) !== before);
+    const layer = RK.Back.createLayer({
+      hide: close,
+      dirty,
+      canClose: () => {
+        if (o.dismissable === false) return false;
+        return !dirty() || confirm('Zahodiť neuložené zmeny?');
+      },
+    });
+    layer.open();
     setTimeout(() => {
       const f = box.querySelector('[autofocus], .modal-body input, .modal-body select');
       if (f) f.focus();

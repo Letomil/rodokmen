@@ -20,6 +20,8 @@
     el.classList.toggle('err', !!err);
   }
 
+  const viewLayer = RK.Back.createLayer({ hide: () => App.show('tree'), level: 0 }); // iná záložka než Strom
+
   const App = (RK.App = {
     tree: null,
     focusId: null,
@@ -192,7 +194,11 @@
       this.view = view;
       document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
       document.querySelectorAll('.view').forEach((v) => v.classList.toggle('hidden', v.id !== 'view-' + view));
-      if (view !== 'tree') RK.Profile.close();
+      if (view === 'tree') viewLayer.drop();
+      else {
+        RK.Profile.close();
+        viewLayer.open();
+      }
       this.renderView(true);
     },
 
@@ -399,7 +405,7 @@
       }
     });
     window.addEventListener('beforeunload', (e) => {
-      if (App.saving || App.dirty) { e.preventDefault(); e.returnValue = ''; }
+      if (App.saving || App.dirty || RK.Back.unsaved()) { e.preventDefault(); e.returnValue = ''; }
     });
   }
 
