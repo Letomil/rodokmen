@@ -6,6 +6,18 @@
   <meta name="theme-color" content="#2f7d5b">
   <title>Rodokmeňovec</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='22' r='18' fill='%2340916c'/%3E%3Crect x='28' y='34' width='8' height='24' rx='3' fill='%23845c3c'/%3E%3C/svg%3E">
+  <!-- Inštalácia na plochu mobilu -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Rodokmeňovec">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" sizes="180x180" href="app/apple-touch-icon.png">
+  <script>
+    // Manifest len na webe: cez file:// by ho prehliadač zablokoval a vypísal chybu.
+    if (/^https?:$/.test(location.protocol)) {
+      document.head.insertAdjacentHTML('beforeend', '<link rel="manifest" href="app/manifest.webmanifest">');
+    }
+  </script>
   <link rel="stylesheet" href="app/style.css">
 </head>
 <body>
