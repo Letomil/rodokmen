@@ -76,9 +76,14 @@
     for (const b of o.buttons || []) {
       foot.appendChild(h('button', {
         class: [b.primary && 'primary', b.danger && 'danger', b.left && 'left'].filter(Boolean).join(' '),
-        onclick: async () => {
+        onclick: async (ev) => {
+          if (busy && !b.repeatable) return; // ukladanie na Google Disk chvíľu trvá, druhé ťuknutie by zmenu zopakovalo
           if (!b.onClick) return close();
           busy++;
+          const btn = ev.currentTarget;
+          const all = b.repeatable ? [] : [...foot.children];
+          all.forEach((x) => { x.disabled = true; });
+          const wait = setTimeout(() => { if (!b.repeatable) btn.textContent = 'Čakaj…'; btn.classList.add('waiting'); }, 150);
           try {
             const r = await b.onClick();
             if (r !== false) close();
@@ -86,6 +91,10 @@
             console.error(e);
             alert(e.message || String(e));
           } finally {
+            clearTimeout(wait);
+            btn.textContent = b.label;
+            btn.classList.remove('waiting');
+            all.forEach((x) => { x.disabled = false; });
             busy--;
           }
         },

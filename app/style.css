@@ -34,6 +34,7 @@ button {
 }
 button:hover { border-color: #c9c2b6; background: #faf8f5; }
 button:disabled { opacity: .45; cursor: default; }
+button.waiting { opacity: .8; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.primary:hover { background: #276b4d; }
 button.danger { color: var(--danger); }

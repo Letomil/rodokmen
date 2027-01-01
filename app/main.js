@@ -103,7 +103,7 @@
           dismissable: false,
           body: h('p', { id: 'reauth' }, 'Prístup ku Google Disku po hodine vyprší. Prihlás sa znova – rozpracované zmeny sa potom uložia.'),
           buttons: [{
-            label: 'Prihlásiť sa cez Google', primary: true,
+            label: 'Prihlásiť sa cez Google', primary: true, repeatable: true, // stratené okno Google sa nemusí ohlásiť
             onClick: async () => {
               await RK.DriveStore.signIn();
               dlg.close();
